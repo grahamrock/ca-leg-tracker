@@ -140,14 +140,29 @@ let members = [];   // rows from the Members tab
 let actions = [];   // rows from the Actions tab
 let actionsByMember = {};  // member id -> list of actions they're tied to
 
-/* Fetch one tab and parse it into an array of objects keyed by header. */
+/* Fetch one tab and parse it into an array of objects keyed by header.
+   We parse rows as plain arrays and map headers ourselves, rather than using
+   PapaParse's header mode. Google's feed includes the sheet's unused columns
+   as blank header names, and PapaParse's duplicate-header handling was
+   dropping the first data row (Hadwick on Members, AB 1 on Actions). */
 function loadTab(tab) {
   return new Promise((resolve, reject) => {
     Papa.parse(csvUrl(tab), {
       download: true,
-      header: true,
+      header: false,          // get raw arrays: row 0 is the header
       skipEmptyLines: true,
-      complete: (res) => resolve(res.data),
+      complete: (res) => {
+        const [headerRow, ...dataRows] = res.data;
+        const headers = headerRow.map((h) => String(h).trim());
+        const objects = dataRows.map((row) => {
+          const obj = {};
+          headers.forEach((h, i) => {
+            if (h) obj[h] = String(row[i] ?? "").trim();  // skip blank columns
+          });
+          return obj;
+        });
+        resolve(objects);
+      },
       error: reject,
     });
   });
