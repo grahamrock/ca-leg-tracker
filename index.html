@@ -61,6 +61,10 @@
     tr.member { cursor: pointer; }
     tr.member:hover { background: #f6f8fb; }
     tr.detail td { background: #f8f9fb; font-size: 14px; }
+    .detail-head { font-size: 12px; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); margin: 8px 0 3px; }
+    .detail-head:first-child { margin-top: 0; }
+    .stmt { margin-bottom: 8px; }
+    .quote { font-style: italic; color: #3b4652; margin-right: 4px; }
     .muted { color: var(--muted); }
 
     /* Party dot: filled = has an attributable AI action, hollow = none found */
@@ -91,7 +95,8 @@
   <div class="legend">
     <div><b>Engagement.</b> Very engaged: leads AI legislation or chairs an AI committee. Somewhat engaged: a documented AI record, or an AI-relevant committee seat only. No record found: absence of evidence, not evidence of absence.</div>
     <div><b>Stance.</b> Position on binding AI guardrails, not on AI itself. Support favors binding safety rules and state authority; Oppose favors preemption, liability safe harbors or light-touch rules. Strong = leading role; Lean = documented position without one.</div>
-    <div><b>Dots.</b> <span class="dot D filled"></span><span class="dot R filled"></span> filled: at least one attributable AI action (bill, vote, quote, letter). <span class="dot D"></span><span class="dot R"></span> hollow: none found yet. Click a row to see the record.</div>
+    <div><b>Dots.</b> <span class="dot D filled"></span><span class="dot R filled"></span> filled: at least one attributable AI action (bill, vote, letter) or verified public statement. <span class="dot D"></span><span class="dot R"></span> hollow: none found yet. Click a row to see the record.</div>
+    <div><b>Statements.</b> Only statements the team has checked against the original source (press release, article, hearing record or post) are shown, each with a link.</div>
   </div>
 
   <!-- Filters. Options for most dropdowns are filled in from the data. -->
@@ -103,7 +108,7 @@
     <select id="f-status"><option value="">All 2026 statuses</option></select>
     <select id="f-committee"><option value="">All committees</option></select>
     <label><input type="checkbox" id="f-record"> Has an AI record</label>
-    <label><input type="checkbox" id="f-quote"> Has a direct quote</label>
+    <label><input type="checkbox" id="f-statement"> Has a public statement</label>
     <label><input type="checkbox" id="f-lead"> Holds a leadership role</label>
     <span class="count" id="count"></span>
   </div>
@@ -115,7 +120,9 @@
 
   <footer>Data maintained by the tracker team in Google Sheets. Bill details from
     <a href="https://leginfo.legislature.ca.gov/" target="_blank" rel="noopener">leginfo.legislature.ca.gov</a>;
-    2026 election results from MultiState.</footer>
+    2026 election results from MultiState. Statement leads partly drawn from
+    <a href="https://who-decides-ca.vercel.app/" target="_blank" rel="noopener">Who Decides</a>,
+    each checked against its original source before it appears here.</footer>
 </div>
 
 <script>
@@ -138,7 +145,11 @@ const STATUS_ORDER = ["Re-elected", "New member", "Changed party", "Holdover"];
 
 let members = [];   // rows from the Members tab
 let actions = [];   // rows from the Actions tab
-let actionsByMember = {};  // member id -> list of actions they're tied to
+let actionsByMember = {};     // member id -> list of actions they're tied to
+let statementsByMember = {};  // member id -> list of VERIFIED statements, newest first
+
+// A member "has a record" if they're tied to an action or a verified statement.
+const hasRecord = (id) => !!(actionsByMember[id] || statementsByMember[id]);
 
 /* Fetch one tab and parse it into an array of objects keyed by header.
    We parse rows as plain arrays and map headers ourselves, rather than using
@@ -211,8 +222,8 @@ function filtered() {
     (!v("f-stance") || m.stance === v("f-stance")) &&
     (!v("f-status") || m.status_2026 === v("f-status")) &&
     (!v("f-committee") || splitCommittees(m.committees).includes(v("f-committee"))) &&
-    (!c("f-record") || actionsByMember[m.id]) &&
-    (!c("f-quote") || m.has_quote === "Yes") &&
+    (!c("f-record") || hasRecord(m.id)) &&
+    (!c("f-statement") || statementsByMember[m.id]) &&
     (!c("f-lead") || m.leadership_role === "Yes")
   );
 }
@@ -232,16 +243,28 @@ function renderMembers() {
       : `<span class="st-${esc(m.stance)}">${esc(m.stance)}</span>${m.strength ? ` · ${esc(m.strength)}` : ""}`;
     const dist = `${m.chamber === "Senate" ? "SD" : "AD"} ${esc(m.district)}`;
 
-    // Hidden detail row: the member's linked actions plus notes.
-    const detail = acts.length || m.notes
-      ? acts.map((a) => `<div><b>${esc(a.item)}</b> (${esc(a.role)}): ${esc(a.title)}.
+    const stmts = statementsByMember[m.id] || [];
+
+    // Hidden detail row: linked bills/actions, then verified statements, then notes.
+    const actsHtml = acts.length
+      ? `<div class="detail-head">Bills and actions</div>` + acts.map((a) => `<div><b>${esc(a.item)}</b> (${esc(a.role)}): ${esc(a.title)}.
           <span class="muted">${esc(a.status)}${a.date ? ", " + esc(a.date) : ""}.</span>
           ${a.source_url ? `<a href="${esc(a.source_url)}" target="_blank" rel="noopener">Source</a>` : ""}</div>`).join("")
-        + (m.notes ? `<div class="muted" style="margin-top:4px">Notes: ${esc(m.notes)}</div>` : "")
+      : "";
+    const stmtsHtml = stmts.length
+      ? `<div class="detail-head">Public statements</div>` + stmts.map((s) => `<div class="stmt">
+          <span class="muted">${esc(s.date)}${s.venue ? " · " + esc(s.venue) : ""}</span><br>
+          ${esc(s.summary)}
+          ${s.quote ? `<span class="quote">“${esc(s.quote)}”</span>` : ""}
+          ${s.source_url ? `<a href="${esc(s.source_url)}" target="_blank" rel="noopener">Source</a>` : ""}</div>`).join("")
+      : "";
+    const notesHtml = m.notes ? `<div class="muted" style="margin-top:6px">Notes: ${esc(m.notes)}</div>` : "";
+    const detail = actsHtml || stmtsHtml || notesHtml
+      ? actsHtml + stmtsHtml + notesHtml
       : `<span class="muted">No AI record found yet.</span>`;
 
     return `<tr class="member" data-id="${esc(m.id)}">
-        <td><span class="dot ${esc(m.party)} ${acts.length ? "filled" : ""}"></span>${esc(m.name)}</td>
+        <td><span class="dot ${esc(m.party)} ${hasRecord(m.id) ? "filled" : ""}"></span>${esc(m.name)}</td>
         <td>${esc(m.party)}</td>
         <td>${dist}</td>
         <td>${esc(m.status_2026)}</td>
@@ -280,9 +303,19 @@ function renderActions() {
 /* Main: load both tabs, link actions to members, build filters, render. */
 async function init() {
   try {
-    const [m, a] = await Promise.all([loadTab("Members"), loadTab("Actions")]);
+    // Statements is optional: if that tab is missing or fails, the rest still loads.
+    const [m, a, s] = await Promise.all([
+      loadTab("Members"),
+      loadTab("Actions"),
+      loadTab("Statements").catch(() => []),
+    ]);
     members = m.filter((r) => r.id).map(normalize);
     actions = a.filter((r) => r.item);
+
+    // Only Verified statements reach the public page. Leads stay in the sheet.
+    s.filter((st) => st.member_id && st.status === "Verified")
+      .sort((x, y) => String(y.date).localeCompare(String(x.date)))   // newest first
+      .forEach((st) => (statementsByMember[st.member_id] ||= []).push(st));
 
     // Index each action under every member it names, noting their role.
     actions.forEach((act) => {
